@@ -136,6 +136,7 @@ SELECT 'item' AS entity_type,
 FROM sp_items i
 WHERE i.organization_id = :org_id
   AND i.deleted_at IS NULL
+  AND COALESCE(i.is_discontinued, FALSE) = FALSE
 UNION ALL
 SELECT 'product' AS entity_type,
        p.id AS entity_id,
@@ -151,6 +152,7 @@ SELECT 'product' AS entity_type,
 FROM sp_products p
 WHERE p.organization_id = :org_id
   AND p.deleted_at IS NULL
+  AND COALESCE(p.is_discontinued, FALSE) = FALSE
 ORDER BY entity_type, entity_id
 """
 

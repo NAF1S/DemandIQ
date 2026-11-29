@@ -92,6 +92,50 @@ def load_stock(conn: psycopg.Connection, organization_id: int) -> dict[tuple[str
     return {(str(row["entity_type"]), int(row["entity_id"])): float(row["available"] or 0.0) for row in rows}
 
 
+def load_discontinued_entities(conn: psycopg.Connection, organization_id: int) -> set[tuple[str, int]]:
+    """Return (entity_type, entity_id) pairs marked as discontinued."""
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT 'item' AS entity_type, id AS entity_id
+            FROM sp_items
+            WHERE organization_id = %s AND deleted_at IS NULL AND COALESCE(is_discontinued, FALSE) = TRUE
+            UNION ALL
+            SELECT 'product', id
+            FROM sp_products
+            WHERE organization_id = %s AND deleted_at IS NULL AND COALESCE(is_discontinued, FALSE) = TRUE
+            """,
+            (organization_id, organization_id),
+        )
+        rows = cur.fetchall()
+
+    return {(str(row["entity_type"]), int(row["entity_id"])) for row in rows}
+
+
+def purge_discontinued_outputs(
+    conn: psycopg.Connection,
+    organization_id: int,
+    discontinued: set[tuple[str, int]],
+) -> None:
+    """Remove forecast/risk/pending-recommendation rows for discontinued entities."""
+    if not discontinued:
+        return
+    with conn.cursor() as cur:
+        for entity_type, entity_id in discontinued:
+            cur.execute(
+                "DELETE FROM sp_demand_forecasts WHERE organization_id = %s AND entity_type = %s AND entity_id = %s",
+                (organization_id, entity_type, entity_id),
+            )
+            cur.execute(
+                "DELETE FROM sp_stockout_risks WHERE organization_id = %s AND entity_type = %s AND entity_id = %s",
+                (organization_id, entity_type, entity_id),
+            )
+            cur.execute(
+                "DELETE FROM sp_restock_recommendations WHERE organization_id = %s AND entity_type = %s AND entity_id = %s AND status = 'pending'",
+                (organization_id, entity_type, entity_id),
+            )
+
+
 def run_training(
     organization_id: int = 1,
     store_id: int = 1,
@@ -123,7 +167,15 @@ def run_training(
             raise RuntimeError(message)
 
         stock = load_stock(conn, organization_id)
-        entities = list(features.groupby(["entity_type", "entity_id"], sort=True))
+        discontinued = load_discontinued_entities(conn, organization_id)
+        if discontinued:
+            purge_discontinued_outputs(conn, organization_id, discontinued)
+            conn.commit()
+        entities = [
+            entry
+            for entry in features.groupby(["entity_type", "entity_id"], sort=True)
+            if (str(entry[0][0]), int(entry[0][1])) not in discontinued
+        ]
         total = len(entities)
         first_date, last_date = feature_span(features)
         if last_date is None:
