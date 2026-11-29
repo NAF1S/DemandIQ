@@ -99,8 +99,9 @@ class ProphetForecaster(BaseForecaster):
 
         model = Prophet(
             weekly_seasonality=True,
-            yearly_seasonality=len(frame) >= 365,
+            yearly_seasonality=len(frame) >= 730,
             daily_seasonality=False,
+            changepoint_prior_scale=0.01,
             interval_width=self.interval_width,
             holidays=self.holidays if self.holidays is not None else self._event_holidays,
         )
@@ -112,7 +113,8 @@ class ProphetForecaster(BaseForecaster):
         self._model = model
         self._last_date = pd.Timestamp(frame["ds"].max()).date()
         self._last_regressors = {
-            name: float(training[name].iloc[-1]) for name in self._active_regressors
+            name: (1.0 if name == "views_momentum" else float(training[name].tail(14).mean()))
+            for name in self._active_regressors
         }
 
     def _predict(self, periods: int, frame: pd.DataFrame) -> list[ForecastResult]:

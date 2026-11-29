@@ -27,6 +27,7 @@ class ModelChoice:
 
 VERSIONS = {
     "velocity": "velocity-v2",
+    "croston": "croston-sba-v1",
     "prophet": "prophet-v2",
     "lightgbm": "lgbm-traffic-v1",
     "funnel": "funnel-v1",
@@ -55,6 +56,7 @@ def select_model(
 
     total_days = int(quality["total_days"])
     sales_days = int(quality["non_zero_days"])
+    non_zero_rate = sales_days / total_days if total_days > 0 else 0.0
 
     if sales_days < 5:
         if traffic["traffic_rich"] or signal.admitted:
@@ -75,6 +77,9 @@ def select_model(
     elif sales_days >= 20:
         model = "lightgbm"
         reason = "20+ sales days; LightGBM uses traffic as an optional feature"
+    elif non_zero_rate < 0.20:
+        model = "croston"
+        reason = "intermittent demand (<20% non-zero days); use Croston-SBA"
     elif total_days >= 14:
         model = "prophet"
         reason = "moderate history; weekly seasonality is the safer choice"
@@ -98,6 +103,10 @@ def create_model(name: str, **kwargs: Any):
         from app.models.velocity import VelocityForecaster
 
         return VelocityForecaster(**kwargs)
+    if name == "croston":
+        from app.models.croston import CrostonSBAForecaster
+
+        return CrostonSBAForecaster(**kwargs)
     if name == "funnel":
         from app.models.funnel import FunnelForecaster
 

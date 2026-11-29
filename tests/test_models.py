@@ -167,9 +167,27 @@ def test_selection_uses_velocity_when_everything_is_thin():
 
 def test_create_model_returns_expected_versions():
     assert create_model("velocity").version == "velocity-v2"
+    assert create_model("croston").version == "croston-sba-v1"
     assert create_model("funnel").version == "funnel-v1"
     with pytest.raises(ValueError):
         create_model("not-a-model")
+
+
+def test_croston_sba_handles_intermittent_demand():
+    from app.models.croston import CrostonSBAForecaster
+
+    frame = make_frame(60, traffic=False)
+    frame["units_consumed"] = 0.0
+    frame.loc[[5, 15, 25, 35, 45, 55], "units_consumed"] = 4.0
+
+    model = CrostonSBAForecaster().fit(frame)
+    results = model.predict(14)
+
+    assert len(results) == 14
+    assert all(0 < r.predicted_quantity < 1.0 for r in results)
+    assert all(r.lower_bound <= r.predicted_quantity <= r.upper_bound for r in results)
+    choice = select_model(frame, entity_type="product")
+    assert choice.model == "croston"
 
 
 def test_registry_selects_lowest_mae_and_builds_run_versions():

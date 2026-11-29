@@ -16,9 +16,10 @@ class VelocityForecaster(BaseForecaster):
     version = "velocity-v2"
     min_rows = 7
 
-    def __init__(self, alpha: float = 0.3, interval_z: float = 1.96) -> None:
+    def __init__(self, alpha: float = 0.2, damping: float = 0.75, interval_z: float = 1.96) -> None:
         super().__init__()
         self.alpha = float(alpha)
+        self.damping = float(damping)
         self.interval_z = float(interval_z)
         self._sigma = 1.0
         self._weekly: dict[int, float] = {}
@@ -31,7 +32,7 @@ class VelocityForecaster(BaseForecaster):
         n = len(values)
 
         levels = np.empty(n)
-        level = float(values[0])
+        level = float(np.mean(values[: min(7, n)]))
         for index, value in enumerate(values):
             level = self.alpha * value + (1.0 - self.alpha) * level
             levels[index] = level
@@ -61,10 +62,12 @@ class VelocityForecaster(BaseForecaster):
 
         results: list[ForecastResult] = []
 
+        damped_sum = 0.0
         for step in range(1, periods + 1):
             forecast_date = self._last_date + timedelta(days=step)
             weekly = self._weekly.get(forecast_date.weekday(), 1.0)
-            predicted = max(0.0, self._last_level + self._last_trend * step) * weekly
+            damped_sum += self.damping ** step
+            predicted = max(0.0, self._last_level + self._last_trend * damped_sum) * weekly
             margin = self.interval_z * self._sigma
             results.append(
                 ForecastResult(

@@ -33,17 +33,27 @@ class LGBMForecaster(BaseForecaster):
 
     def __init__(
         self,
-        n_estimators: int = 300,
-        learning_rate: float = 0.05,
-        num_leaves: int = 15,
-        min_child_samples: int = 5,
+        n_estimators: int = 80,
+        learning_rate: float = 0.03,
+        num_leaves: int = 7,
+        max_depth: int = 3,
+        min_child_samples: int = 20,
+        subsample: float = 0.8,
+        colsample_bytree: float = 0.8,
+        reg_alpha: float = 1.0,
+        reg_lambda: float = 5.0,
         interval: bool = True,
     ) -> None:
         super().__init__()
         self.n_estimators = int(n_estimators)
         self.learning_rate = float(learning_rate)
         self.num_leaves = int(num_leaves)
+        self.max_depth = int(max_depth)
         self.min_child_samples = int(min_child_samples)
+        self.subsample = float(subsample)
+        self.colsample_bytree = float(colsample_bytree)
+        self.reg_alpha = float(reg_alpha)
+        self.reg_lambda = float(reg_lambda)
         self.interval = bool(interval)
         self._median: Any = None
         self._lower: Any = None
@@ -83,7 +93,13 @@ class LGBMForecaster(BaseForecaster):
             "n_estimators": self.n_estimators,
             "learning_rate": self.learning_rate,
             "num_leaves": self.num_leaves,
+            "max_depth": self.max_depth,
             "min_child_samples": self.min_child_samples,
+            "subsample": self.subsample,
+            "subsample_freq": 1,
+            "colsample_bytree": self.colsample_bytree,
+            "reg_alpha": self.reg_alpha,
+            "reg_lambda": self.reg_lambda,
             "random_state": 42,
             "n_jobs": 1,
             "verbose": -1,
@@ -96,7 +112,11 @@ class LGBMForecaster(BaseForecaster):
         matrix = feature_matrix(frame)
         target = frame[TARGET].astype(float).to_numpy()
 
-        self._median = LGBMRegressor(objective="regression", **self._params()).fit(matrix, target)
+        point_objective = "tweedie" if float(np.sum(target)) > 0 else "regression"
+        point_kwargs = {"tweedie_variance_power": 1.3} if point_objective == "tweedie" else {}
+        self._median = LGBMRegressor(
+            objective=point_objective, **point_kwargs, **self._params()
+        ).fit(matrix, target)
         if self.interval:
             self._lower = LGBMRegressor(objective="quantile", alpha=0.025, **self._params()).fit(
                 matrix, target
@@ -111,8 +131,12 @@ class LGBMForecaster(BaseForecaster):
         }
         self._history = [float(value) for value in target]
         self._last_date = pd.Timestamp(frame["ds"].max()).date()
+        recent = frame.tail(14)
+        self._traffic = {
+            name: (1.0 if name == "views_momentum" else float(pd.to_numeric(recent.get(name, 0.0), errors="coerce").fillna(0.0).mean()))
+            for name in TRAFFIC_FEATURES
+        }
         last = frame.iloc[-1]
-        self._traffic = {name: float(last.get(name, 0.0) or 0.0) for name in TRAFFIC_FEATURES}
         self._stock = {name: float(last.get(name, 0.0) or 0.0) for name in STOCK_FEATURES}
 
     def _future_row(self, forecast_date: date, history: list[float]) -> dict[str, float]:
